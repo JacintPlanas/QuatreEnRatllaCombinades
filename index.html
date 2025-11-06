@@ -123,6 +123,9 @@
       background:#fef2f2;
       color:#7f1d1d;
     }
+    .timerRow{display:flex; align-items:center; gap:8px; margin-top:8px;}
+    select{border:1px solid var(--border); border-radius:8px; padding:6px 8px; font-size:14px; background:#fff;}
+    .timerBadge{border:1px solid var(--border); border-radius:10px; padding:4px 8px; font-weight:700; font-size:14px;}
   </style>
 </head>
 <body>
@@ -151,8 +154,18 @@
           </div>
         </div>
 
+        <div class="timerRow">
+          <label for="timerSelect">Temporitzador per torn</label>
+          <select id="timerSelect" title="Durada del torn">
+            <option value="30">30 s</option>
+            <option value="60" selected>60 s</option>
+            <option value="90">90 s</option>
+          </select>
+        </div>
+
         <div class="controls" style="margin-top:12px">
           <button class="primary" id="startBtn">Inicia</button>
+          <button id="skipBtn" disabled>Salta torn</button>
           <button id="undoBtn" disabled>Desfer</button>
           <button id="clearBtn">Neteja tauler</button>
         </div>
@@ -161,6 +174,10 @@
       <div class="card">
         <div class="muted">Estat</div>
         <div id="status" style="font-size:18px;margin-top:4px;font-weight:600">Prepara el joc i prem "Inicia".</div>
+        <div class="row" style="margin-top:6px">
+          <span class="muted">Temps restant:</span>
+          <span id="timerBadge" class="timerBadge">—</span>
+        </div>
         <div class="players" style="margin-top:12px" id="turnsPanel">
           <!-- Active players status -->
         </div>
@@ -181,9 +198,11 @@
         <ol>
           <li>Escull si jugueu <strong>2</strong> o <strong>3</strong> persones i ajusta els colors si cal.</li>
           <li>Prem <em>Inicia</em>.</li>
-          <li>En el teu torn, clica un número lliure. L'objectiu és fer <strong>4 en ratlla</strong> (horitzontal, vertical o diagonal).</li>
+          <li>En el teu torn, clica un número lliure (o fes servir <em>Salta torn</em> si el jugador renuncia).</li>
+          <li>L'objectiu és fer <strong>4 en ratlla</strong> (horitzontal, vertical o diagonal).</li>
           <li>Quan algú completa 4 en ratlla, el joc s'atura i apareix un avís de <strong>Joc acabat</strong>.</li>
           <li>Pots fer <em>Desfer</em> la darrera jugada i <em>Neteja tauler</em> per aturar o reiniciar una partida.</li>
+          <li>Amb el <strong>temporitzador</strong>, si el temps s'acaba, el jugador <em>perd el torn</em> automàticament.</li>
         </ol>
       </div>
     </section>
@@ -208,6 +227,11 @@
     let anunciat = false; // evitar alert múltiples
     let winLine = []; // índexs de la línia guanyadora
 
+    // Temporitzador
+    let timerSeconds = 60;
+    let timerLeft = 0;
+    let timerId = null;
+
     // ----- Helpers -----
     const $ = (sel) => document.querySelector(sel);
     const boardEl = $("#board");
@@ -216,6 +240,8 @@
     const turnsPanel = $("#turnsPanel");
     const banner = $("#banner");
     const bannerText = $("#bannerText");
+    const timerSelect = $("#timerSelect");
+    const timerBadge = $("#timerBadge");
 
     function showBanner(text, warn=false){
       banner.classList.toggle("warn", !!warn);
@@ -226,6 +252,11 @@
       banner.style.display = "none";
       bannerText.textContent = "";
       banner.classList.remove("warn");
+    }
+    function fmt(sec){
+      const m = Math.floor(sec/60).toString().padStart(1,'0');
+      const s = Math.floor(sec%60).toString().padStart(2,'0');
+      return `${m}:${s}`;
     }
 
     function idx(r,c){ return r*columnes + c; }
@@ -324,6 +355,7 @@
         const j = jugadors.slice(0,numJugadors)[guanyador];
         statusEl.textContent = j.nom + " ha fet 4 en ratlla! Joc acabat.";
         showBanner("Joc acabat: " + j.nom + " ha fet 4 en ratlla!");
+        stopTimer();
         if(!anunciat){
           anunciat = true;
           setTimeout(()=>{
@@ -333,15 +365,19 @@
       } else if (empat){
         statusEl.textContent = "Empat: el tauler és ple. Joc acabat.";
         showBanner("Joc acabat: empat — el tauler és ple.", true);
+        stopTimer();
       } else if (!enMarxa){
         statusEl.textContent = "Prepara el joc i prem \"Inicia\".";
         hideBanner();
+        timerBadge.textContent = "—";
+        stopTimer();
       } else {
         const j = jugadors.slice(0,numJugadors)[torn];
         statusEl.textContent = "Torn de " + j.nom;
         hideBanner();
       }
       $("#undoBtn").disabled = !(historial.length>0 && guanyador===null && !empat);
+      $("#skipBtn").disabled = !(enMarxa && guanyador===null && !empat);
     }
 
     function checkWinner(board){
@@ -370,6 +406,41 @@
       return null;
     }
 
+    // Temporitzador
+    function readTimerSetting(){
+      const val = parseInt(timerSelect.value,10);
+      timerSeconds = isNaN(val) ? 60 : val;
+    }
+    function startTimer(){
+      stopTimer();
+      timerLeft = timerSeconds;
+      timerBadge.textContent = fmt(timerLeft);
+      if (!enMarxa || guanyador!==null || empat) return;
+      timerId = setInterval(()=>{
+        timerLeft--;
+        if (timerLeft < 0) timerLeft = 0;
+        timerBadge.textContent = fmt(timerLeft);
+        if (timerLeft <= 0){
+          stopTimer();
+          // temps exhaurit -> salta torn automàtic
+          const actual = torn;
+          skipTurn(true); // auto=true
+          showBanner(jugadors.slice(0,numJugadors)[actual].nom + " — Temps exhaurit. Torn perdut.", true);
+          setTimeout(()=>hideBanner(), 1500);
+        }
+      }, 1000);
+    }
+    function stopTimer(){
+      if (timerId){ clearInterval(timerId); timerId = null; }
+    }
+    function restartTimer(){
+      if (enMarxa && guanyador===null && !empat){
+        startTimer();
+      } else {
+        stopTimer();
+      }
+    }
+
     function onClickCell(pos){
       if (!enMarxa || guanyador!==null || empat) return;
       if (tauler[pos] !== -1) return;
@@ -385,19 +456,36 @@
         torn = (torn + 1) % numJugadors;
       }
       renderBoard(); renderTurns(); updateStatus();
+      restartTimer();
+    }
+
+    function skipTurn(auto=false){
+      if (!enMarxa || guanyador!==null || empat) return;
+      const previous = torn;
+      torn = (torn + 1) % numJugadors;
+      if (!auto){
+        showBanner(jugadors.slice(0,numJugadors)[previous].nom + " ha saltat el torn.");
+        setTimeout(()=>hideBanner(), 1200);
+      }
+      renderTurns(); updateStatus();
+      restartTimer();
     }
 
     function startGame(){
       tauler = Array(total).fill(-1);
       torn = 0; guanyador = null; empat = false; historial = []; anunciat = false; winLine = [];
       enMarxa = true;
+      readTimerSetting();
       renderBoard(); renderTurns(); updateStatus(); renderPlayersConfig();
+      startTimer();
     }
 
     function clearBoard(){
       tauler = Array(total).fill(-1);
       torn = 0; guanyador = null; empat = false; historial = []; anunciat = false; winLine = [];
       enMarxa = false;
+      stopTimer();
+      timerBadge.textContent = "—";
       renderBoard(); renderTurns(); updateStatus(); renderPlayersConfig();
     }
 
@@ -407,6 +495,7 @@
       tauler[last] = -1;
       torn = (torn - 1 + numJugadors) % numJugadors;
       renderBoard(); renderTurns(); updateStatus();
+      restartTimer();
     }
 
     function resetAll(){
@@ -415,6 +504,7 @@
       startGame();
       enMarxa = false; anunciat = false; winLine = [];
       updateStatus(); renderPlayersConfig(); renderTurns(); renderBoard();
+      stopTimer(); timerBadge.textContent = "—";
     }
 
     // ----- Bind UI -----
@@ -427,15 +517,21 @@
       numJugadors = 3; renderPlayersConfig(); renderTurns(); updateStatus();
     });
     $("#startBtn").addEventListener("click", startGame);
+    $("#skipBtn").addEventListener("click", () => skipTurn(false));
     $("#clearBtn").addEventListener("click", clearBoard);
     $("#undoBtn").addEventListener("click", undoMove);
     $("#resetAll").addEventListener("click", resetAll);
+    timerSelect.addEventListener("change", ()=>{
+      readTimerSetting();
+      restartTimer(); // aplica canvi immediat si la partida és en marxa
+    });
 
     // ----- Inicialitza -----
     renderBoard();
     renderPlayersConfig();
     renderTurns();
     updateStatus();
+    readTimerSetting();
   </script>
 </body>
 </html>
